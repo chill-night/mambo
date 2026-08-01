@@ -71,7 +71,7 @@ class TestBotLifecycle:
         with patch.object(bot, 'load_extension', new=_load_extension):
             await bot.load_commands()
 
-        assert loaded_extensions == ["src.bot.commands"]
+        assert loaded_extensions == ["src.bot.commands", "src.bot.handlers"]
 
     @pytest.mark.asyncio
     async def test_load_commands_fail_fast_on_extension_error(self, bot):

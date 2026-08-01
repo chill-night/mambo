@@ -5,3 +5,6 @@
 *.pytest*
 *.venv
 .env
+
+# mambo
+*mambo_data

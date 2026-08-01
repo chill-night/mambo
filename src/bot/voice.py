@@ -44,13 +44,11 @@ async def ensure_voice_connected(
     - If already connected, returns the existing VoiceClient.
     - If not connected, connects to `channel` or the author's current channel.
     """
-    logger.debug(f"Trying to join1")
     if ctx.guild is None:
         logger.error("Voice commands only work in guilds")
         raise RuntimeError("Voice is only supported in guilds.")
 
     vc = ctx.voice_client
-    logger.debug(f"Trying to join2 - Current voice client: {vc}")
     if vc:
         logger.debug(f"Voice client exists - is_connected: {vc.is_connected()}, channel: {vc.channel}")
     else:

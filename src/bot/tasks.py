@@ -46,7 +46,7 @@ async def tick_modulo_scheduler(bot: commands.Bot, *, period_seconds: int):
         last_bucket = bucket  # crossed into a new period boundary
 
         # TODO: enhance to support other enable tasks
-        for guild_id, cfg in list(BIG_CLOCK_LIST_EN.items()):
+        for guild_id, cfg in list(bot.db_get_all_big_clocks().items()):
             guild = bot.get_guild(guild_id)
             if not guild or not cfg.get("enable", False):
                 continue
@@ -73,5 +73,3 @@ async def tick_modulo_scheduler(bot: commands.Bot, *, period_seconds: int):
                 logger.error(f"Something went wrong during tick {str(e)}")
                 continue
 
-# Global state (consider moving to a config or state module later)
-BIG_CLOCK_LIST_EN: dict[int, dict] = {}

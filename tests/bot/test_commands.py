@@ -3,12 +3,13 @@ import pytest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, PropertyMock, patch
 from src.bot.commands import BasicCommands
-from src.bot.tasks import BIG_CLOCK_LIST_EN, BIG_CLOCK_RING_PATH, BIG_CLOCK_PERIOD
+from src.bot.tasks import BIG_CLOCK_RING_PATH, BIG_CLOCK_PERIOD
 
 
 @pytest.fixture
 def basic_commands(bot):
     """Create BasicCommands cog instance"""
+    bot.db_set_big_clock = MagicMock()
     return BasicCommands(bot)
 
 class TestPingCommand:
@@ -61,19 +62,12 @@ class TestHelloSlashCommand:
         assert "@TestUser" in sent_msg
 
 
-@pytest.fixture
-def reset_big_clock_state():
-    BIG_CLOCK_LIST_EN.clear()
-    yield
-    BIG_CLOCK_LIST_EN.clear()
-
-
 class TestSetBigClockSlashCommand:
     """Test setbigclock slash command"""
 
     @pytest.mark.asyncio
     async def test_setbigclock_dm_rejected(
-        self, basic_commands, mock_interaction, reset_big_clock_state
+        self, basic_commands, mock_interaction
     ):
         mock_interaction.guild = None
 
@@ -89,7 +83,7 @@ class TestSetBigClockSlashCommand:
 
     @pytest.mark.asyncio
     async def test_setbigclock_requires_voice_channel(
-        self, basic_commands, mock_interaction, reset_big_clock_state
+        self, basic_commands, mock_interaction
     ):
         mock_interaction.guild = MagicMock(id=1234)
 
@@ -107,8 +101,8 @@ class TestSetBigClockSlashCommand:
         )
 
     @pytest.mark.asyncio
-    async def test_setbigclock_enable_true_updates_state(
-        self, basic_commands, mock_interaction, reset_big_clock_state
+    async def test_setbigclock_enable_true_persists_to_db(
+        self, basic_commands, mock_interaction
     ):
         guild_id = 4321
         channel_id = 555
@@ -123,11 +117,10 @@ class TestSetBigClockSlashCommand:
                 basic_commands, mock_interaction, True
             )
 
-        assert guild_id in BIG_CLOCK_LIST_EN
-        assert BIG_CLOCK_LIST_EN[guild_id]["channel_id"] == channel_id
-        assert BIG_CLOCK_LIST_EN[guild_id]["audio_path"] == BIG_CLOCK_RING_PATH
-        assert BIG_CLOCK_LIST_EN[guild_id]["seconds"] == BIG_CLOCK_PERIOD
-        assert BIG_CLOCK_LIST_EN[guild_id]["enable"] is True
+        basic_commands.bot.db_set_big_clock.assert_called_once_with(
+            guild_id, channel_id, BIG_CLOCK_RING_PATH, BIG_CLOCK_RING_PATH,
+            BIG_CLOCK_PERIOD, True,
+        )
 
         mock_interaction.response.send_message.assert_called_once()
         sent_msg = mock_interaction.response.send_message.call_args.args[0]
@@ -135,18 +128,11 @@ class TestSetBigClockSlashCommand:
         assert "true" in sent_msg.lower()
 
     @pytest.mark.asyncio
-    async def test_setbigclock_enable_false_keeps_entry(
-        self, basic_commands, mock_interaction, reset_big_clock_state
+    async def test_setbigclock_enable_false_persists_to_db(
+        self, basic_commands, mock_interaction
     ):
         guild_id = 5678
         channel_id = 777
-
-        BIG_CLOCK_LIST_EN[guild_id] = {
-            "channel_id": 1,
-            "audio_path": "old-path.mp3",
-            "seconds": 99,
-            "enable": True,
-        }
 
         mock_interaction.guild = MagicMock(id=guild_id)
         mock_channel = MagicMock(id=channel_id)
@@ -158,11 +144,10 @@ class TestSetBigClockSlashCommand:
                 basic_commands, mock_interaction, False
             )
 
-        assert guild_id in BIG_CLOCK_LIST_EN
-        assert BIG_CLOCK_LIST_EN[guild_id]["channel_id"] == channel_id
-        assert BIG_CLOCK_LIST_EN[guild_id]["audio_path"] == BIG_CLOCK_RING_PATH
-        assert BIG_CLOCK_LIST_EN[guild_id]["seconds"] == BIG_CLOCK_PERIOD
-        assert BIG_CLOCK_LIST_EN[guild_id]["enable"] is False
+        basic_commands.bot.db_set_big_clock.assert_called_once_with(
+            guild_id, channel_id, BIG_CLOCK_RING_PATH, BIG_CLOCK_RING_PATH,
+            BIG_CLOCK_PERIOD, False,
+        )
 
         mock_interaction.response.send_message.assert_called_once()
         sent_msg = mock_interaction.response.send_message.call_args.args[0]
