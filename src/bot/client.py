@@ -222,6 +222,7 @@ class MamboBot(commands.Bot):
 
     async def setup_hook(self):
         """Called when the bot is starting up"""
+        self.logger.info(f'🟡 {self.user} Bot starting')
         self.logger.info("Command tree sync start")
         # Load commands/cogs here
         await self.load_commands()
@@ -252,11 +253,12 @@ class MamboBot(commands.Bot):
 
     async def on_ready(self):
         """Called when bot is ready"""
-        self.logger.info(f'{self.user} has connected to Discord!')
-        self.logger.info(f'Bot is in {len(self.guilds)} guilds')
+        self.logger.info(f'🟡 {self.user} Bot connected to Discord!')
+        self.logger.debug(f'Bot is in {len(self.guilds)} guilds')
         for guild in self.guilds:
-            self.logger.info(f'Guild: {guild.name} (ID: {guild.id})')
-        self.logger.info(f'Bot intents: guilds={self.intents.guilds}, members={self.intents.members}, voice_states={self.intents.voice_states}, message_content={self.intents.message_content}')
+            self.logger.debug(f'Guild: {guild.name} (ID: {guild.id})')
+        self.logger.debug(f'Bot intents: guilds={self.intents.guilds}, members={self.intents.members}, voice_states={self.intents.voice_states}, message_content={self.intents.message_content}')
+        self.logger.info(f"🟢 {self.user} Bot ready!")
 
     def run_bot(self):
         """Start the bot with error handling"""

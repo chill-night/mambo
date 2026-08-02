@@ -147,7 +147,7 @@ class TestBotLifecycle:
         bot._connection.user = mock_user
         bot._connection._guilds = {guild.id: guild for guild in mock_guilds}
 
-        with patch.object(bot.logger, 'info') as mock_log:
+        with patch.object(bot.logger, 'debug') as mock_log:
 
             await bot.on_ready()
 
