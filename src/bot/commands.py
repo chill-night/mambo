@@ -5,7 +5,7 @@ import logging
 import uuid
 
 from .voice import get_interaction_voice_channel, int_disconnect_voice
-from .tasks import BIG_CLOCK_LIST_EN, BIG_CLOCK_RING_PATH, BIG_CLOCK_PERIOD
+from .tasks import BIG_CLOCK_RING_PATH, BIG_CLOCK_PERIOD
 
 logger = logging.getLogger("discord_logger")
 
@@ -31,6 +31,7 @@ class BasicCommands(commands.Cog):
     @app_commands.command(name="hello", description="Say hello!")
     async def hello(self, interaction: discord.Interaction):
         """Slash command example"""
+        logger.debug(f"hello interactrion triggered by {interaction.user.mention}")
         await interaction.response.send_message(f"Hello {interaction.user.mention}!")
 
     @app_commands.command(name="join", description="Command bot to join voice channel")
@@ -42,22 +43,21 @@ class BasicCommands(commands.Cog):
             )
             return
 
+        await interaction.response.defer()
         vc = interaction.guild.voice_client if interaction.guild else None
 
         try:
-            if vc and vc.is_connected():
+            if vc is not None and vc.is_connected():
                 if vc.channel != ch:
                     await vc.move_to(ch)
             else:
-                await ch.connect()
+                vc = await ch.connect(timeout=60, reconnect=False, self_deaf=True)
 
-            await interaction.response.send_message("✅ Joined voice channel.")
+            await interaction.followup.send("✅ Joined voice channel.")
 
         except Exception:
             logger.exception("Voice join failed")
-            await interaction.response.send_message(
-                "❌ Failed to join voice channel.", ephemeral=True
-            )
+            await interaction.followup.send("❌ Failed to join voice channel.", ephemeral=True)
 
     @app_commands.command(name="leave", description="Command bot to leave voice channel")
     async def leave(self, interaction: discord.Interaction):
@@ -95,13 +95,7 @@ class BasicCommands(commands.Cog):
             return
 
         try:
-            BIG_CLOCK_LIST_EN[guild.id] = {
-                "channel_id": ch.id,
-                "audio": BIG_CLOCK_RING_PATH,
-                "audio_path": BIG_CLOCK_RING_PATH,
-                "seconds": BIG_CLOCK_PERIOD,
-                "enable": enable,
-            }
+            self.bot.db_set_big_clock(guild.id, ch.id, BIG_CLOCK_RING_PATH, BIG_CLOCK_RING_PATH, BIG_CLOCK_PERIOD, enable)
 
             await interaction.response.send_message(
                 f"✅ Set Big Clock is {enable} from {interaction.user.mention}!"

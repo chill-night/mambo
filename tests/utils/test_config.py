@@ -54,6 +54,13 @@ class TestConfigEnvironment:
         ]
         assert Config.LOGGING_LEVEL in valid_levels
 
+class TestBigClockTiming:
+    """Big clock timing invariants"""
+
+    def test_hour_interval_is_one_hour(self):
+        """Scheduler cadence must be one hour (3600s) in production."""
+        assert Config.HOUR_INTERVAL == 3600
+
 class TestConfigValidation:
     """Test configuration validation"""
 

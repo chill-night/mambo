@@ -18,8 +18,8 @@ class EventHandlers(commands.Cog):
         # Your message handling logic here
         logger.debug(f"Message from {message.author}: {message.content}")
 
-        # Process commands
-        await self.bot.process_commands(message)
+        # NOTE: no process_commands here — commands.Bot default on_message
+        # already calls it. Calling again runs every prefix command twice.
 
     @commands.Cog.listener()
     async def on_member_join(self, member):

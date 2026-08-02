@@ -3,7 +3,6 @@ import pytest
 from unittest.mock import MagicMock, patch
 
 from src.bot.tasks import (
-    BIG_CLOCK_LIST_EN,
     BIG_CLOCK_PERIOD,
     BIG_CLOCK_RING_PATH,
     HOUR_INTERVAL,
@@ -15,15 +14,8 @@ async def _fake_sleep(_seconds: float):
     return None
 
 
-@pytest.fixture
-def reset_big_clock_state():
-    BIG_CLOCK_LIST_EN.clear()
-    yield
-    BIG_CLOCK_LIST_EN.clear()
-
-
 @pytest.mark.asyncio
-async def test_tick_scheduler_boundary_joins_plays_disconnects(reset_big_clock_state):
+async def test_tick_scheduler_boundary_joins_plays_disconnects():
     bot = MagicMock()
     state = {
         "wait_until_ready": 0,
@@ -62,12 +54,14 @@ async def test_tick_scheduler_boundary_joins_plays_disconnects(reset_big_clock_s
     guild.get_channel.return_value = channel
     bot.get_guild.return_value = guild
 
-    BIG_CLOCK_LIST_EN[guild_id] = {
-        "channel_id": channel_id,
-        "audio": BIG_CLOCK_RING_PATH,
-        "audio_path": BIG_CLOCK_RING_PATH,
-        "seconds": BIG_CLOCK_PERIOD,
-        "enable": True,
+    bot.db_get_all_big_clocks.return_value = {
+        guild_id: {
+            "channel_id": channel_id,
+            "audio": BIG_CLOCK_RING_PATH,
+            "audio_path": BIG_CLOCK_RING_PATH,
+            "seconds": BIG_CLOCK_PERIOD,
+            "enable": True,
+        }
     }
 
     async def _wait_play_done(vc, *, max_seconds=None):
@@ -89,7 +83,7 @@ async def test_tick_scheduler_boundary_joins_plays_disconnects(reset_big_clock_s
 
 
 @pytest.mark.asyncio
-async def test_tick_scheduler_skips_disabled_entry(reset_big_clock_state):
+async def test_tick_scheduler_skips_disabled_entry():
     bot = MagicMock()
     async def _wait_until_ready():
         return None
@@ -101,11 +95,13 @@ async def test_tick_scheduler_skips_disabled_entry(reset_big_clock_state):
     guild = MagicMock(id=guild_id)
     bot.get_guild.return_value = guild
 
-    BIG_CLOCK_LIST_EN[guild_id] = {
-        "channel_id": 1,
-        "audio_path": BIG_CLOCK_RING_PATH,
-        "seconds": BIG_CLOCK_PERIOD,
-        "enable": False,
+    bot.db_get_all_big_clocks.return_value = {
+        guild_id: {
+            "channel_id": 1,
+            "audio_path": BIG_CLOCK_RING_PATH,
+            "seconds": BIG_CLOCK_PERIOD,
+            "enable": False,
+        }
     }
 
     with patch("src.bot.tasks.time.time", side_effect=[0, HOUR_INTERVAL + 1]), patch(

@@ -1,14 +1,23 @@
 services:
   mambo:
-    build: .
-    image: mambo:local
-    container_name: mambo-local
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MAMBO_UID: ${UID}
+        MAMBO_GID: ${GID}
+        MAMBO_USER: ${MAMBO_USER}
+    container_name: mambo
     restart: unless-stopped
     environment:
+      - UID=${UID}
+      - GID=${GID}
       - DISCORD_TOKEN=${DISCORD_TOKEN}
       - WEB_HOST=${WEB_HOST}
       - WEB_PORT=${WEB_PORT}
       - LOGGING_LEVEL=${LOGGING_LEVEL}
       - PYTHONUNBUFFERED=1
+      - MAMBO_DATA_PATH=${MAMBO_DATA_PATH}
     volumes:
-      - ./logs:/app/logs
+      - ${MAMBO_DATA_PATH}:${MAMBO_DATA_PATH}
+    user: "${UID}:${GID}"

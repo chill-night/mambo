@@ -52,7 +52,7 @@ When changing `/setbigclock`, update command and scheduler tests together.
 
 # Local run and build guide
 - `make local` runs `python3 -m src`
-- `make build` runs `docker-compose up --build -d`
+- `make build` runs `docker compose up --build -d`
 - `make test` runs `pytest tests/ -v`
 
 Use module-mode execution (`python3 -m src`) to keep package imports consistent.

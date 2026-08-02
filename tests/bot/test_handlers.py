@@ -25,26 +25,22 @@ class TestOnMessage:
 
     @pytest.mark.asyncio
     async def test_processes_user_messages(self, event_handlers, mock_message):
-        """Test that bot processes messages from users"""
+        """Test that bot logs messages from users.
+
+        NOTE: process_commands is handled by commands.Bot's own on_message,
+        not by this cog listener — asserting it here would mean double dispatch.
+        """
         mock_message.author.bot = False
         mock_message.content = "Hello bot!"
 
-        calls = {"process_commands": 0}
-
-        async def _process_commands(_message):
-            calls["process_commands"] += 1
-
         # check the logger `debug`
-        with patch.object(event_handlers.bot, "process_commands", new=_process_commands):
-            # Should log the message
-            with patch.object(event_handlers.bot.logger, 'debug') as mock_log:
-                await event_handlers.on_message(mock_message)
-                mock_log.assert_called()
-                assert calls["process_commands"] == 1
+        with patch.object(event_handlers.bot.logger, 'debug') as mock_log:
+            await event_handlers.on_message(mock_message)
+            mock_log.assert_called()
 
-                call_args = str(mock_log.call_args)
-                # verify that the test message is in the logger
-                assert 'Hello bot!' in call_args
+            call_args = str(mock_log.call_args)
+            # verify that the test message is in the logger
+            assert 'Hello bot!' in call_args
 
 
 class TestOnMemberJoin:

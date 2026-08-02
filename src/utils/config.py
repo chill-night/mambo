@@ -12,6 +12,7 @@ class Config:
     # Paths
     PROJ_SRC_PATH = Path(__file__).parent.parent  # Points to src/
     PROJ_ROOT_PATH = PROJ_SRC_PATH.parent  # Points to mambo/
+    MAMBO_DATA_PATH = Path(os.getenv("MAMBO_DATA_PATH", PROJ_ROOT_PATH), "mambo_data")
     ASSETS_PATH = PROJ_ROOT_PATH / "assets"
     AUDIO_PATH = ASSETS_PATH / "audio"
 
@@ -20,7 +21,7 @@ class Config:
     COMMAND_PREFIX = os.getenv("COMMAND_PREFIX", "!")
 
     # Logging
-    LOG_DIR = PROJ_ROOT_PATH / "logs"
+    LOG_DIR = MAMBO_DATA_PATH / "logs"
     DISCORD_LOG_PATH = LOG_DIR / "discord.log"
     LOGGING_LEVEL = getattr(logging, os.getenv("LOGGING_LEVEL", "INFO"))
 
@@ -35,9 +36,6 @@ class Config:
         """Validate required config exists"""
         if not cls.DISCORD_TOKEN:
             raise ValueError("DISCORD_TOKEN not found in environment variables")
-
-        # Create necessary directories
-        cls.LOG_DIR.mkdir(exist_ok=True)
 
         return True
 
