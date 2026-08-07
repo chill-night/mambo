@@ -59,4 +59,10 @@ jobs:
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
         run: |
-          curl -fsSL -X POST "$RENDER_DEPLOY_HOOK_URL"
+          curl -fsSL -X POST "$RENDER_DEPLOY_HOOK_URL" \
+            -H "Content-Type: application/json" \
+            -d '{"content": "🚀 Deploying mambo (sha: ${{ github.sha }})"}' \
+            --max-time 30 \
+            --retry 3 \
+            --retry-delay 2 \
+            -w "HTTP Status: %{http_code}\n"
