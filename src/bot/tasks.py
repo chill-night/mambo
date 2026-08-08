@@ -12,6 +12,17 @@ BIG_CLOCK_PERIOD = Config.BIG_CLOCK_PERIOD
 BIG_CLOCK_RING_PATH = "assets/audio/tracks/bigclockring.mp3"  # relative to project root
 HOUR_INTERVAL = Config.HOUR_INTERVAL
 
+# Ring only overnight, Kuala Lumpur time.
+BIG_CLOCK_TZ = dt.timezone(dt.timedelta(hours=8))  # ponytail: fixed UTC+8, no DST in MY; zoneinfo("Asia/Kuala_Lumpur") if that changes
+BIG_CLOCK_RING_START_HOUR = 22  # inclusive
+BIG_CLOCK_RING_END_HOUR = 5     # exclusive
+
+
+def _in_ring_window(epoch_seconds: float) -> bool:
+    """True if the given epoch time falls in the nightly ring window."""
+    hour = dt.datetime.fromtimestamp(epoch_seconds, BIG_CLOCK_TZ).hour
+    return hour >= BIG_CLOCK_RING_START_HOUR or hour < BIG_CLOCK_RING_END_HOUR
+
 
 def start_bigclock_scheduler(bot: commands.Bot):
     """Start scheduler once and reuse existing running task if present."""
@@ -44,6 +55,10 @@ async def tick_modulo_scheduler(bot: commands.Bot, *, period_seconds: int):
         if bucket == last_bucket:
             continue
         last_bucket = bucket  # crossed into a new period boundary
+
+        # Update the bucket first so the window opening never fires a catch-up burst.
+        if not _in_ring_window(now):
+            continue
 
         # TODO: enhance to support other enable tasks
         for guild_id, cfg in list(bot.db_get_all_big_clocks().items()):
