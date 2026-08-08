@@ -36,6 +36,8 @@ sys.path.insert(0, str(PROJ_ROOT_PATH))
 os.environ['DISCORD_TOKEN'] = 'test_token_for_pytest_12345'
 os.environ['LOGGING_LEVEL'] = 'DEBUG'
 os.environ['COMMAND_PREFIX'] = '!'
+os.environ['WEB_HOST'] = '127.0.0.1'  # never bound; flask test_client does not open a socket
+os.environ['WEB_PORT'] = '8080'
 
 from src.bot.client import MamboBot
 
