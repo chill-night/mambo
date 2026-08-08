@@ -14,6 +14,10 @@ async def _fake_sleep(_seconds: float):
     return None
 
 
+IN_WINDOW = 50400   # 1970-01-01 14:00 UTC = 22:00 KL, inside the nightly ring window
+OUT_WINDOW = 3600   # 1970-01-01 01:00 UTC = 09:00 KL, outside it
+
+
 @pytest.mark.asyncio
 async def test_tick_scheduler_boundary_joins_plays_disconnects():
     bot = MagicMock()
@@ -67,7 +71,9 @@ async def test_tick_scheduler_boundary_joins_plays_disconnects():
     async def _wait_play_done(vc, *, max_seconds=None):
         state["wait_play_done"].append((vc, max_seconds))
 
-    with patch("src.bot.tasks.time.time", side_effect=[0, HOUR_INTERVAL + 1]), patch(
+    with patch(
+        "src.bot.tasks.time.time", side_effect=[IN_WINDOW, IN_WINDOW + HOUR_INTERVAL + 1]
+    ), patch(
         "src.bot.tasks.asyncio.sleep", new=_fake_sleep
     ), patch("src.bot.voice.make_ffmpeg_source", return_value=MagicMock()) as mock_src, patch(
         "src.bot.voice.play_audio"
@@ -104,9 +110,41 @@ async def test_tick_scheduler_skips_disabled_entry():
         }
     }
 
-    with patch("src.bot.tasks.time.time", side_effect=[0, HOUR_INTERVAL + 1]), patch(
-        "src.bot.tasks.asyncio.sleep", new=_fake_sleep
-    ):
+    with patch(
+        "src.bot.tasks.time.time", side_effect=[IN_WINDOW, IN_WINDOW + HOUR_INTERVAL + 1]
+    ), patch("src.bot.tasks.asyncio.sleep", new=_fake_sleep):
         await tick_modulo_scheduler(bot, period_seconds=HOUR_INTERVAL)
 
     guild.get_channel.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_tick_scheduler_skips_outside_ring_window():
+    """An enabled clock must not ring on a boundary crossed outside 22:00-05:00 KL."""
+    bot = MagicMock()
+
+    async def _wait_until_ready():
+        return None
+
+    bot.wait_until_ready = _wait_until_ready
+    bot.is_closed.side_effect = [False, True]
+
+    guild_id = 777
+    guild = MagicMock(id=guild_id)
+    bot.get_guild.return_value = guild
+
+    bot.db_get_all_big_clocks.return_value = {
+        guild_id: {
+            "channel_id": 1,
+            "audio_path": BIG_CLOCK_RING_PATH,
+            "seconds": BIG_CLOCK_PERIOD,
+            "enable": True,
+        }
+    }
+
+    with patch(
+        "src.bot.tasks.time.time", side_effect=[OUT_WINDOW, OUT_WINDOW + HOUR_INTERVAL + 1]
+    ), patch("src.bot.tasks.asyncio.sleep", new=_fake_sleep):
+        await tick_modulo_scheduler(bot, period_seconds=HOUR_INTERVAL)
+
+    bot.get_guild.assert_not_called()

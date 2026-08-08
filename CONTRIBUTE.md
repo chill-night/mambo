@@ -41,14 +41,18 @@ To add *slash* command use:
 - Slash command `/setbigclock` configures guild state in `BIG_CLOCK_LIST_EN`
 - Scheduler logic lives in `src/bot/tasks.py`
 - Voice helpers live in `src/bot/voice.py`
+- The scheduler ticks hourly, but only rings between 22:00 and 05:00 Kuala Lumpur time (`BIG_CLOCK_RING_START_HOUR` / `BIG_CLOCK_RING_END_HOUR`). The window is a fixed product decision, not a per-guild setting.
 
 ### Test locations
 - Command tests: `tests/bot/test_commands.py`
 - Scheduler unit tests: `tests/bot/test_tasks.py`
 - Scheduler integration tests: `tests/bot/test_integration_scheduler.py`
+- Ring window tests: `tests/test_bigclock_window.py`
 - Bot lifecycle/loading tests: `tests/bot/test_client.py`
 
 When changing `/setbigclock`, update command and scheduler tests together.
+
+Tests that cross an hour boundary must patch `time.time` to an epoch inside the ring window, or the scheduler will skip the ring and the test will assert nothing.
 
 # Local run and build guide
 - `make local` runs `python3 -m src`
