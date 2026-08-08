@@ -49,7 +49,7 @@ Clone the repo
 git clone https://github.com/sushii2001/mambo.git
 ```
 
-Make a copy of `.env_sample` to `.env`. Fill in the values accordingly.
+Make a copy of `.env.example` to `.env`. Fill in the values accordingly.
 ```
 DISCORD_TOKEN=PLACE_HOLDER  # Replace with generated token from discord developer portal
 LOGGING_LEVEL=INFO
