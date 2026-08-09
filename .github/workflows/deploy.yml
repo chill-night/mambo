@@ -51,31 +51,22 @@ jobs:
           cache-from: type=registry,ref=${{ secrets.DOCKER_USERNAME }}/mambo:buildcache
           cache-to: type=registry,ref=${{ secrets.DOCKER_USERNAME }}/mambo:buildcache,mode=max
 
-  deploy-render:
+  deploy-hooks:
     needs: build-and-push
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - target: Render
+            deploy_hook_secret: RENDER_DEPLOY_HOOK_URL
+          - target: Portainer
+            deploy_hook_secret: PORTAINER_DEPLOY_HOOK_URL
     steps:
-      - name: Trigger Render deploy hook
+      - name: Trigger ${{ matrix.target }} deploy hook
         env:
-          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          DEPLOY_HOOK_URL: ${{ secrets[matrix.deploy_hook_secret] }}
         run: |
-          curl -fsSL -X POST "$RENDER_DEPLOY_HOOK_URL" \
-            -H "Content-Type: application/json" \
-            -d '{"content": "🚀 Deploying mambo (sha: ${{ github.sha }})"}' \
-            --max-time 30 \
-            --retry 3 \
-            --retry-delay 30 \
-            -w "HTTP Status: %{http_code}\n"
-
-  deploy-portainer:
-    needs: build-and-push
-    runs-on: ubuntu-latest
-    steps:
-      - name: Trigger Portainer deploy hook
-        env:
-          PORTAINER_DEPLOY_HOOK_URL: ${{ secrets.PORTAINER_DEPLOY_HOOK_URL }}
-        run: |
-          curl -fsSL -X POST "$PORTAINER_DEPLOY_HOOK_URL" \
+          curl -fsSL -X POST "$DEPLOY_HOOK_URL" \
             -H "Content-Type: application/json" \
             -d '{"content": "🚀 Deploying mambo (sha: ${{ github.sha }})"}' \
             --max-time 30 \
