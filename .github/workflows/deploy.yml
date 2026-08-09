@@ -64,8 +64,14 @@ jobs:
     steps:
       - name: Trigger ${{ matrix.target }} deploy hook
         env:
-          DEPLOY_HOOK_URL: ${{ secrets[matrix.deploy_hook_secret] }}
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          PORTAINER_DEPLOY_HOOK_URL: ${{ secrets.PORTAINER_DEPLOY_HOOK_URL }}
         run: |
+          case "${{ matrix.target }}" in
+            Render) DEPLOY_HOOK_URL="$RENDER_DEPLOY_HOOK_URL" ;;
+            Portainer) DEPLOY_HOOK_URL="$PORTAINER_DEPLOY_HOOK_URL" ;;
+            *) echo "Unknown deploy target: ${{ matrix.target }}" && exit 1 ;;
+          esac
           curl -fsSL -X POST "$DEPLOY_HOOK_URL" \
             -H "Content-Type: application/json" \
             -d '{"content": "🚀 Deploying mambo (sha: ${{ github.sha }})"}' \
