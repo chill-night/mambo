@@ -64,5 +64,21 @@ jobs:
             -d '{"content": "🚀 Deploying mambo (sha: ${{ github.sha }})"}' \
             --max-time 30 \
             --retry 3 \
-            --retry-delay 2 \
+            --retry-delay 30 \
+            -w "HTTP Status: %{http_code}\n"
+
+  deploy-portainer:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Portainer deploy hook
+        env:
+          PORTAINER_DEPLOY_HOOK_URL: ${{ secrets.PORTAINER_DEPLOY_HOOK_URL }}
+        run: |
+          curl -fsSL -X POST "$PORTAINER_DEPLOY_HOOK_URL" \
+            -H "Content-Type: application/json" \
+            -d '{"content": "🚀 Deploying mambo (sha: ${{ github.sha }})"}' \
+            --max-time 30 \
+            --retry 3 \
+            --retry-delay 30 \
             -w "HTTP Status: %{http_code}\n"
