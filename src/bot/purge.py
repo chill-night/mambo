@@ -435,7 +435,7 @@ class PurgeCommands(commands.Cog):
             return
 
         prompt = (
-            f"Delete {len(parsed_links)} linked message(s) one-by-one with a "
+            f"Delete {len(set(parsed_links))} linked message(s) one-by-one with a "
             f"{delay:g}s delay? This cannot be undone."
         )
         if not await self._confirm(interaction, prompt):
