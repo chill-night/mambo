@@ -104,6 +104,21 @@ def extract_message_links(text: str) -> list[MessageLink]:
     ]
 
 
+def dedupe_message_links(links: Sequence[MessageLink]) -> list[MessageLink]:
+    """Remove duplicate links while preserving their original order."""
+    seen: set[tuple[int, int, int]] = set()
+    unique: list[MessageLink] = []
+
+    for link in links:
+        key = (link.guild_id, link.channel_id, link.message_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(link)
+
+    return unique
+
+
 async def delete_messages_sequential(
     messages: AsyncIterator[discord.Message] | Iterable[discord.Message],
     *,
@@ -118,13 +133,11 @@ async def delete_messages_sequential(
     than raised so a single bad message cannot abort the whole run.
     """
     result = PurgeResult()
-    first = True
 
     async def _delete(message: discord.Message) -> None:
-        nonlocal first
-        if not first and delay > 0:
+        # Only pause between deletes; the first delete must not wait.
+        if delay > 0 and result.processed > 0:
             await asyncio.sleep(delay)
-        first = False
 
         try:
             await message.delete()
@@ -157,15 +170,21 @@ async def delete_messages_sequential(
 async def collect_messages_from_links(
     guild: discord.Guild,
     links: Sequence[MessageLink],
-) -> tuple[list[discord.Message], list[str]]:
-    """Resolve message links into messages, collecting human-readable errors."""
+) -> tuple[list[discord.Message], PurgeResult]:
+    """Resolve message links into messages, folding failures into a result.
+
+    Resolution failures are counted in the returned :class:`PurgeResult` so the
+    final summary reports them alongside deletion outcomes instead of showing
+    zero misses/failures.
+    """
     messages: list[discord.Message] = []
-    errors: list[str] = []
+    result = PurgeResult()
     seen: set[int] = set()
 
     for link in links:
         if link.guild_id != guild.id:
-            errors.append(f"Message {link.message_id} is not in this server.")
+            result.failed += 1
+            result.errors.append(f"Message {link.message_id} is not in this server.")
             continue
 
         if link.message_id in seen:
@@ -177,28 +196,41 @@ async def collect_messages_from_links(
             try:
                 channel = await guild.fetch_channel(link.channel_id)
             except discord.HTTPException:
-                errors.append(f"Channel {link.channel_id} could not be found.")
+                result.failed += 1
+                result.errors.append(f"Channel {link.channel_id} could not be found.")
                 continue
 
         if not hasattr(channel, "fetch_message"):
-            errors.append(f"Channel {link.channel_id} does not support message lookup.")
+            result.failed += 1
+            result.errors.append(
+                f"Channel {link.channel_id} does not support message lookup."
+            )
             continue
 
         try:
             message = await channel.fetch_message(link.message_id)
         except discord.NotFound:
-            errors.append(f"Message {link.message_id} was not found (already deleted?).")
+            result.missing += 1
+            result.errors.append(
+                f"Message {link.message_id} was not found (already deleted?)."
+            )
             continue
         except discord.Forbidden:
-            errors.append(f"Missing permission to read message {link.message_id}.")
+            result.failed += 1
+            result.errors.append(
+                f"Missing permission to read message {link.message_id}."
+            )
             continue
         except discord.HTTPException as exc:
-            errors.append(f"HTTP {exc.status} fetching message {link.message_id}.")
+            result.failed += 1
+            result.errors.append(
+                f"HTTP {exc.status} fetching message {link.message_id}."
+            )
             continue
 
         messages.append(message)
 
-    return messages, errors
+    return messages, result
 
 
 def _channel_permission_error(guild: discord.Guild, channel) -> str | None:
@@ -276,6 +308,22 @@ class PurgeCommands(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+        # Channels currently being purged. Reserving a channel prevents two
+        # concurrent runs from issuing deletes at the same time and blowing the
+        # per-channel rate-limit budget.
+        self._active_channels: set[int] = set()
+
+    def _reserve_channels(self, channel_ids: Iterable[int]) -> int | None:
+        """Reserve channels for a run, returning the first conflicting id."""
+        wanted = set(channel_ids)
+        conflict = wanted & self._active_channels
+        if conflict:
+            return min(conflict)
+        self._active_channels.update(wanted)
+        return None
+
+    def _release_channels(self, channel_ids: Iterable[int]) -> None:
+        self._active_channels.difference_update(channel_ids)
 
     purge = app_commands.Group(
         name="purge",
@@ -321,6 +369,40 @@ class PurgeCommands(commands.Cog):
             )
         except discord.HTTPException:
             logger.debug("Progress update failed for purge run", exc_info=True)
+
+    async def _deliver_summary(
+        self, interaction: discord.Interaction, content: str
+    ) -> None:
+        """Edit the interaction response, falling back to a channel message.
+
+        Unbounded ranges can outlive the interaction webhook (about 15 minutes),
+        after which editing the original response fails. A normal channel
+        message guarantees the final summary is still delivered.
+        """
+        try:
+            await interaction.edit_original_response(
+                content=content,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        except discord.HTTPException:
+            logger.debug(
+                "Final summary edit failed; falling back to a channel message",
+                exc_info=True,
+            )
+
+        channel = interaction.channel
+        if channel is None:
+            logger.error("Could not deliver purge summary: no channel available")
+            return
+
+        try:
+            await channel.send(
+                content,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except (discord.HTTPException, AttributeError, TypeError):
+            logger.error("Could not deliver purge summary message", exc_info=True)
 
     @purge.command(
         name="range",
@@ -382,28 +464,40 @@ class PurgeCommands(commands.Cog):
         if not await self._confirm(interaction, prompt):
             return
 
-        history = channel.history(
-            limit=None,
-            after=start_dt,
-            before=end_dt,
-            oldest_first=True,
-        )
+        channel_ids = {channel.id}
+        conflict = self._reserve_channels(channel_ids)
+        if conflict is not None:
+            await interaction.edit_original_response(
+                content=(
+                    "A purge is already running in this channel. "
+                    "Please wait for it to finish and try again."
+                ),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
 
-        result = await delete_messages_sequential(
-            history,
-            delay=delay,
-            on_progress=lambda current: self._report_progress(interaction, current),
-        )
+        try:
+            history = channel.history(
+                limit=None,
+                after=start_dt,
+                before=end_dt,
+                oldest_first=True,
+            )
+
+            result = await delete_messages_sequential(
+                history,
+                delay=delay,
+                on_progress=lambda current: self._report_progress(interaction, current),
+            )
+        finally:
+            self._release_channels(channel_ids)
 
         logger.info(
             f"Purge range in guild {guild.id} channel {channel.id}: "
             f"deleted={result.deleted} missing={result.missing} failed={result.failed}"
         )
 
-        await interaction.edit_original_response(
-            content=_summary_text(result),
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        await self._deliver_summary(interaction, _summary_text(result))
 
     @purge.command(
         name="links",
@@ -428,7 +522,7 @@ class PurgeCommands(commands.Cog):
             )
             return
 
-        parsed_links = extract_message_links(links)
+        parsed_links = dedupe_message_links(extract_message_links(links))
         if not parsed_links:
             await interaction.response.send_message(
                 "No valid Discord message links found. Paste links like "
@@ -437,30 +531,76 @@ class PurgeCommands(commands.Cog):
             )
             return
 
+        # Resolve messages (read-only) before asking for confirmation so
+        # permissions can be validated on every target channel up front.
+        messages, resolution = await collect_messages_from_links(guild, parsed_links)
+
+        target_channels = {}
+        for message in messages:
+            target_channels[message.channel.id] = message.channel
+
+        permission_problems = []
+        for target_channel in target_channels.values():
+            problem = _channel_permission_error(guild, target_channel)
+            if problem:
+                permission_problems.append(problem)
+
+        if permission_problems:
+            issues = "\n".join(
+                f"- {problem}" for problem in dict.fromkeys(permission_problems)
+            )
+            await interaction.response.send_message(
+                "Cannot purge linked messages:\n" + issues, ephemeral=True
+            )
+            return
+
+        if not messages:
+            # Nothing could be resolved; report why without prompting.
+            await interaction.response.send_message(
+                _summary_text(resolution), ephemeral=True
+            )
+            return
+
         prompt = (
-            f"Delete {len(set(parsed_links))} linked message(s) one-by-one with a "
+            f"Delete {len(messages)} linked message(s) one-by-one with a "
             f"{delay:g}s delay? This cannot be undone."
         )
         if not await self._confirm(interaction, prompt):
             return
 
-        messages, link_errors = await collect_messages_from_links(guild, parsed_links)
+        channel_ids = set(target_channels)
+        conflict = self._reserve_channels(channel_ids)
+        if conflict is not None:
+            await interaction.edit_original_response(
+                content=(
+                    "A purge is already running in one of the target channels. "
+                    "Please wait for it to finish and try again."
+                ),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
 
-        result = await delete_messages_sequential(
-            messages,
-            delay=delay,
-            on_progress=lambda current: self._report_progress(interaction, current),
-        )
+        try:
+            result = await delete_messages_sequential(
+                messages,
+                delay=delay,
+                on_progress=lambda current: self._report_progress(interaction, current),
+            )
+        finally:
+            self._release_channels(channel_ids)
+
+        # Fold link-resolution failures into the deletion result so the summary
+        # reflects every message that could not be processed.
+        result.missing += resolution.missing
+        result.failed += resolution.failed
+        result.errors = resolution.errors + result.errors
 
         logger.info(
             f"Purge by links in guild {guild.id}: "
             f"deleted={result.deleted} missing={result.missing} failed={result.failed}"
         )
 
-        await interaction.edit_original_response(
-            content=_summary_text(result, link_errors),
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        await self._deliver_summary(interaction, _summary_text(result))
 
 
 async def setup(bot):

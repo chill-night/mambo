@@ -14,6 +14,7 @@ from src.bot.purge import (
     _progress_text,
     _summary_text,
     collect_messages_from_links,
+    dedupe_message_links,
     delete_messages_sequential,
     extract_message_links,
     parse_datetime,
@@ -85,9 +86,10 @@ class TestExtractMessageLinks:
 # Sequential deletion
 # --------------------------------------------------------------------------- #
 class FakeMessage:
-    def __init__(self, message_id, error=None):
+    def __init__(self, message_id, error=None, channel=None):
         self.id = message_id
         self.error = error
+        self.channel = channel
         self.deleted = 0
 
     async def delete(self):
@@ -156,6 +158,18 @@ async def test_delete_messages_sequential_reports_progress():
     assert snapshots == [2, 4, 5]
 
 
+@pytest.mark.asyncio
+async def test_delete_messages_sequential_skips_delay_before_first_delete():
+    messages = [FakeMessage(1), FakeMessage(2), FakeMessage(3)]
+
+    with patch("src.bot.purge.asyncio.sleep", new=AsyncMock()) as mock_sleep:
+        await delete_messages_sequential(messages, delay=1.0)
+
+    # N messages means N-1 gaps, not N waits.
+    assert mock_sleep.await_count == 2
+    assert mock_sleep.await_args_list[0].args == (1.0,)
+
+
 # --------------------------------------------------------------------------- #
 # Link resolution
 # --------------------------------------------------------------------------- #
@@ -173,10 +187,13 @@ async def test_collect_messages_from_links_resolves_and_dedupes():
         MessageLink(999, 222, 333),  # duplicate
     ]
 
-    messages, errors = await collect_messages_from_links(guild, links)
+    messages, result = await collect_messages_from_links(guild, links)
 
     assert messages == [message]
-    assert errors == []
+    assert result.deleted == 0
+    assert result.missing == 0
+    assert result.failed == 0
+    assert result.errors == []
     channel.fetch_message.assert_awaited_once_with(333)
 
 
@@ -184,12 +201,13 @@ async def test_collect_messages_from_links_resolves_and_dedupes():
 async def test_collect_messages_from_links_rejects_other_guild():
     guild = MagicMock(id=1)
 
-    messages, errors = await collect_messages_from_links(
+    messages, result = await collect_messages_from_links(
         guild, [MessageLink(2, 3, 4)]
     )
 
     assert messages == []
-    assert "not in this server" in errors[0]
+    assert result.failed == 1
+    assert "not in this server" in result.errors[0]
 
 
 @pytest.mark.asyncio
@@ -201,12 +219,26 @@ async def test_collect_messages_from_links_handles_missing_message():
     )
     guild.get_channel.return_value = channel
 
-    messages, errors = await collect_messages_from_links(
+    messages, result = await collect_messages_from_links(
         guild, [MessageLink(1, 2, 3)]
     )
 
     assert messages == []
-    assert "was not found" in errors[0]
+    assert result.missing == 1
+    assert "was not found" in result.errors[0]
+
+
+def test_dedupe_message_links_preserves_order():
+    links = [
+        MessageLink(1, 2, 3),
+        MessageLink(1, 2, 4),
+        MessageLink(1, 2, 3),
+    ]
+
+    assert dedupe_message_links(links) == [
+        MessageLink(1, 2, 3),
+        MessageLink(1, 2, 4),
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -271,6 +303,16 @@ def _make_interaction(*, guild=None, channel=None):
 def _make_cog():
     bot = MagicMock()
     return PurgeCommands(bot)
+
+
+def _allowed_channel(channel_id=2):
+    channel = MagicMock()
+    channel.id = channel_id
+    channel.mention = "#chat"
+    channel.permissions_for.return_value = SimpleNamespace(
+        manage_messages=True, read_message_history=True
+    )
+    return channel
 
 
 class _ConfirmedView(ConfirmPurgeView):
@@ -365,8 +407,11 @@ async def test_purge_links_rejects_when_no_valid_links():
 @pytest.mark.asyncio
 async def test_purge_links_deletes_collected_messages():
     cog = _make_cog()
-    messages = [FakeMessage(1), FakeMessage(2)]
-    interaction = _make_interaction(guild=MagicMock(id=1), channel=MagicMock())
+    channel = _allowed_channel(2)
+    messages = [FakeMessage(1, channel=channel), FakeMessage(2, channel=channel)]
+    guild = MagicMock(id=1)
+    guild.me = MagicMock()
+    interaction = _make_interaction(guild=guild, channel=MagicMock())
 
     link_text = (
         "https://discord.com/channels/1/2/3 "
@@ -375,7 +420,7 @@ async def test_purge_links_deletes_collected_messages():
 
     with patch("src.bot.purge.ConfirmPurgeView", _ConfirmedView), patch(
         "src.bot.purge.collect_messages_from_links",
-        new=AsyncMock(return_value=(messages, [])),
+        new=AsyncMock(return_value=(messages, PurgeResult())),
     ):
         await cog.purge_links.callback(cog, interaction, link_text, 0.0)
 
@@ -385,9 +430,134 @@ async def test_purge_links_deletes_collected_messages():
 
 
 @pytest.mark.asyncio
+async def test_purge_links_rejects_when_bot_lacks_permissions():
+    cog = _make_cog()
+    guild = MagicMock(id=1)
+    guild.me = MagicMock()
+
+    channel = MagicMock()
+    channel.id = 2
+    channel.mention = "#forbidden"
+    channel.permissions_for.return_value = SimpleNamespace(
+        manage_messages=False, read_message_history=True
+    )
+
+    messages = [FakeMessage(1, channel=channel)]
+    interaction = _make_interaction(guild=guild, channel=MagicMock())
+
+    with patch(
+        "src.bot.purge.collect_messages_from_links",
+        new=AsyncMock(return_value=(messages, PurgeResult())),
+    ):
+        await cog.purge_links.callback(
+            cog, interaction, "https://discord.com/channels/1/2/3", 0.0
+        )
+
+    interaction.response.send_message.assert_awaited_once()
+    assert "Cannot purge" in interaction.response.send_message.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_purge_links_folds_resolution_failures_into_summary():
+    cog = _make_cog()
+    guild = MagicMock(id=1)
+    guild.me = MagicMock()
+    channel = _allowed_channel(2)
+    messages = [FakeMessage(1, channel=channel)]
+
+    resolution = PurgeResult(missing=1, failed=2)
+    resolution.errors = ["missing message", "bad channel"]
+    interaction = _make_interaction(guild=guild, channel=MagicMock())
+
+    with patch("src.bot.purge.ConfirmPurgeView", _ConfirmedView), patch(
+        "src.bot.purge.collect_messages_from_links",
+        new=AsyncMock(return_value=(messages, resolution)),
+    ):
+        await cog.purge_links.callback(
+            cog, interaction, "https://discord.com/channels/1/2/3", 0.0
+        )
+
+    final_content = interaction.edit_original_response.await_args.kwargs["content"]
+    assert "Deleted: 1" in final_content
+    assert "Already gone: 1" in final_content
+    assert "Failed: 2" in final_content
+
+
+@pytest.mark.asyncio
+async def test_purge_links_reports_resolution_errors_when_nothing_resolved():
+    cog = _make_cog()
+    guild = MagicMock(id=1)
+    guild.me = MagicMock()
+    interaction = _make_interaction(guild=guild, channel=MagicMock())
+
+    resolution = PurgeResult(missing=1, failed=1)
+    resolution.errors = ["missing message", "bad channel"]
+
+    with patch(
+        "src.bot.purge.collect_messages_from_links",
+        new=AsyncMock(return_value=([], resolution)),
+    ):
+        await cog.purge_links.callback(
+            cog, interaction, "https://discord.com/channels/1/2/3", 0.0
+        )
+
+    interaction.response.send_message.assert_awaited_once()
+    sent = interaction.response.send_message.await_args.args[0]
+    assert "Failed: 1" in sent
+    assert "missing message" in sent
+
+
+@pytest.mark.asyncio
+async def test_purge_range_rejects_when_channel_already_reserved():
+    cog = _make_cog()
+    channel = _allowed_channel(2)
+    channel.history = MagicMock()
+    guild = MagicMock(id=1)
+    guild.me = MagicMock()
+    interaction = _make_interaction(guild=guild, channel=channel)
+
+    # Simulate a run already in progress for this channel.
+    cog._reserve_channels({channel.id})
+
+    with patch("src.bot.purge.ConfirmPurgeView", _ConfirmedView):
+        await cog.purge_range.callback(
+            cog,
+            interaction,
+            "2024-01-01T00:00:00",
+            "2024-02-01T00:00:00",
+            0.0,
+        )
+
+    assert "already running" in (
+        interaction.edit_original_response.await_args.kwargs["content"]
+    )
+    channel.history.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_deliver_summary_falls_back_to_channel_message():
+    cog = _make_cog()
+    channel = MagicMock()
+    channel.send = AsyncMock()
+    interaction = _make_interaction(guild=MagicMock(id=1), channel=channel)
+    interaction.edit_original_response = AsyncMock(
+        side_effect=discord.HTTPException(MagicMock(status=404), "expired")
+    )
+
+    await cog._deliver_summary(interaction, "summary text")
+
+    channel.send.assert_awaited_once()
+    assert channel.send.await_args.args[0] == "summary text"
+
+
+@pytest.mark.asyncio
 async def test_purge_cancelled_deletes_nothing():
     cog = _make_cog()
-    interaction = _make_interaction(guild=MagicMock(id=1), channel=MagicMock())
+    guild = MagicMock(id=1)
+    guild.me = MagicMock()
+    channel = _allowed_channel(2)
+    messages = [FakeMessage(1, channel=channel)]
+    interaction = _make_interaction(guild=guild, channel=MagicMock())
 
     class _CancelledView(ConfirmPurgeView):
         def __init__(self, *args, **kwargs):
@@ -397,7 +567,10 @@ async def test_purge_cancelled_deletes_nothing():
         async def wait(self):
             return None
 
-    with patch("src.bot.purge.ConfirmPurgeView", _CancelledView):
+    with patch("src.bot.purge.ConfirmPurgeView", _CancelledView), patch(
+        "src.bot.purge.collect_messages_from_links",
+        new=AsyncMock(return_value=(messages, PurgeResult())),
+    ):
         await cog.purge_links.callback(
             cog,
             interaction,
@@ -405,4 +578,5 @@ async def test_purge_cancelled_deletes_nothing():
             0.0,
         )
 
+    assert messages[0].deleted == 0
     interaction.edit_original_response.assert_not_awaited()
