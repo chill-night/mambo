@@ -118,10 +118,13 @@ async def delete_messages_sequential(
     than raised so a single bad message cannot abort the whole run.
     """
     result = PurgeResult()
+    first = True
 
     async def _delete(message: discord.Message) -> None:
-        if delay > 0:
+        nonlocal first
+        if not first and delay > 0:
             await asyncio.sleep(delay)
+        first = False
 
         try:
             await message.delete()
