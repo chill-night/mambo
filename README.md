@@ -7,6 +7,7 @@ Invite [link](https://discord.com/oauth2/authorize?client_id=1462368773104210116
 # Features
  - [ ] Find food for user
  - [x] Have a big clock ring every hour
+ - [x] Slowly purge old messages that Discord's bulk delete rejects
 
 ## Big Clock command
 Use slash command `/setbigclock` to configure hourly ring in your current voice channel.
@@ -15,6 +16,25 @@ Use slash command `/setbigclock` to configure hourly ring in your current voice 
 - Scope: server only (DM usage is rejected)
 - Requirement: caller must be connected to a voice channel
 - Behavior: stores guild-specific scheduler config in memory and the hourly scheduler uses this state
+
+## Purge commands
+Discord only supports bulk deleting messages up to 14 days old. The `purge`
+commands delete messages one-by-one instead, spacing out requests to stay under
+the per-channel rate limit. Both commands require the **Manage Messages**
+permission and ask for confirmation before deleting anything.
+
+- Delete a time range in the current channel:
+  `/purge range start:2024-01-01T00:00:00 end:2024-02-01T00:00:00 delay:1`
+  - `start`/`end` are ISO 8601. Naive timestamps are treated as UTC, and
+    `end` is exclusive.
+  - `delay` (seconds, default `1`) is the pause between each delete.
+- Delete specific messages by link:
+  `/purge links links:"https://discord.com/channels/<server>/<channel>/<message>"`
+  - Multiple links can be separated by spaces or newlines.
+  - Links must belong to the current server.
+
+Deletion is permanent and cannot be undone. Progress is reported as the bot
+works through the messages.
 
 # Prerequisite & Limitations:
 > [!IMPORTANT]

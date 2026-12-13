@@ -239,6 +239,7 @@ class MamboBot(commands.Bot):
         extensions = [
             'src.bot.commands',
             'src.bot.handlers',
+            'src.bot.purge',
             # Add more as needed from project root E.g. 'src.'
         ]
 
