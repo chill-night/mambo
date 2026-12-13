@@ -43,11 +43,22 @@ To add *slash* command use:
 - Voice helpers live in `src/bot/voice.py`
 - The scheduler ticks hourly, but only rings between 22:00 and 05:00 Kuala Lumpur time (`BIG_CLOCK_RING_START_HOUR` / `BIG_CLOCK_RING_END_HOUR`). The window is a fixed product decision, not a per-guild setting.
 
+### Purge flow
+- Slash commands `/purge range` and `/purge links` live in `src/bot/purge.py`
+- Discord rejects bulk deletes for messages older than 14 days, so the purge
+  commands delete messages one-by-one with a configurable delay between deletes
+  to respect per-channel rate limits.
+- `parse_datetime` interprets naive timestamps as UTC; `parse_message_link` /
+  `extract_message_links` validate Discord message links.
+- Deletion goes through `delete_messages_sequential`, which counts deleted,
+  already-missing, and failed messages instead of aborting on a single error.
+
 ### Test locations
 - Command tests: `tests/bot/test_commands.py`
 - Scheduler unit tests: `tests/bot/test_tasks.py`
 - Scheduler integration tests: `tests/bot/test_integration_scheduler.py`
 - Ring window tests: `tests/test_bigclock_window.py`
+- Purge tests: `tests/bot/test_purge.py`
 - Bot lifecycle/loading tests: `tests/bot/test_client.py`
 
 When changing `/setbigclock`, update command and scheduler tests together.
